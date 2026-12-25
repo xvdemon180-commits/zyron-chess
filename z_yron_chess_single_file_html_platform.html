@@ -1,0 +1,1506 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ZΛYRON CHESS — Built to Create the Future.</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg-obsidian: #050507;
+      --bg-graphite: #0f1013;
+      --bg-elevated: #16181d;
+      --text-primary: #fafafa;
+      --text-muted: #a1a1aa;
+      --border-hairline: rgba(255, 255, 255, 0.09);
+    }
+
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: var(--bg-obsidian);
+      color: var(--text-primary);
+      overflow-x: hidden;
+    }
+
+    .font-mono-tech {
+      font-family: 'JetBrains Mono', monospace;
+    }
+
+    /* Smooth GPU-friendly transitions */
+    .z-panel {
+      background-color: var(--bg-graphite);
+      border: 1px solid var(--border-hairline);
+      transition: border-color 180ms ease, background-color 180ms ease, transform 180ms ease;
+    }
+
+    .z-panel:hover {
+      border-color: rgba(255, 255, 255, 0.18);
+    }
+
+    .z-piece {
+      transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease;
+      will-change: transform;
+    }
+
+    .z-square:active .z-piece {
+      transform: scale(0.92);
+    }
+
+    @keyframes zFadeUp {
+      from {
+        opacity: 0;
+        transform: translateY(8px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    .z-animate-in {
+      animation: zFadeUp 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+      }
+    }
+  </style>
+</head>
+<body class="min-h-screen bg-[#050507] text-[#FAFAFA] antialiased selection:bg-zinc-200 selection:text-[#050507]">
+  <div id="app" class="min-h-screen flex flex-col"></div>
+
+  <script>
+    /**
+     * ========================================================================
+     * 1. CROSS-BROWSER SAFE ZAYRON AUDIO CONTROLLER
+     * Safely initializes AudioContext / webkitAudioContext only on user gesture
+     * and never throws when audio hardware or browser policies restrict it.
+     * ========================================================================
+     */
+    class ZayronAudio {
+      constructor() {
+        /** @type {AudioContext | null} */
+        this.ctx = null;
+        /** @type {boolean} */
+        this.enabled = true;
+        /** @type {boolean} */
+        this.unlocked = false;
+      }
+
+      /**
+       * Lazily creates and resumes AudioContext inside a user gesture.
+       * @returns {AudioContext | null}
+       */
+      unlock() {
+        if (!this.enabled) return null;
+        try {
+          if (!this.ctx && typeof window !== 'undefined') {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (typeof AudioCtx === 'function') {
+              this.ctx = new AudioCtx();
+            }
+          }
+          if (this.ctx && this.ctx.state === 'suspended') {
+            const resumePromise = this.ctx.resume();
+            if (resumePromise && typeof resumePromise.catch === 'function') {
+              resumePromise.catch(() => {});
+            }
+          }
+          if (this.ctx) {
+            this.unlocked = true;
+          }
+          return this.ctx;
+        } catch (_err) {
+          return null;
+        }
+      }
+
+      /**
+       * Synthesizes a short tone safely.
+       * @param {number} freq
+       * @param {number} duration
+       * @param {'sine' | 'triangle' | 'sawtooth' | 'square'} type
+       * @param {number} volume
+       * @param {number | null} endFreq
+       */
+      playTone(freq, duration = 0.07, type = 'triangle', volume = 0.1, endFreq = null) {
+        if (!this.enabled) return;
+        const ctx = this.unlock();
+        if (!ctx) return;
+        try {
+          const now = ctx.currentTime;
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = type;
+          osc.frequency.setValueAtTime(freq, now);
+          if (endFreq && endFreq > 0) {
+            osc.frequency.exponentialRampToValueAtTime(endFreq, now + duration);
+          }
+          gain.gain.setValueAtTime(Math.max(0.001, volume), now);
+          gain.gain.exponentialRampToValueAtTime(0.0008, now + duration);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(now);
+          osc.stop(now + duration + 0.01);
+        } catch (_err) {
+          // Ignore audio output errors in restricted environments
+        }
+      }
+
+      move() {
+        this.playTone(340, 0.055, 'triangle', 0.09, 175);
+      }
+
+      capture() {
+        this.playTone(230, 0.08, 'sawtooth', 0.08, 95);
+      }
+
+      check() {
+        this.playTone(640, 0.09, 'sine', 0.1, 780);
+      }
+
+      gameOver() {
+        this.playTone(440, 0.16, 'sine', 0.09, 220);
+      }
+
+      success() {
+        this.playTone(523.25, 0.09, 'sine', 0.08, 659.25);
+      }
+
+      error() {
+        this.playTone(170, 0.12, 'sawtooth', 0.07, 130);
+      }
+    }
+
+    const zayronAudio = new ZayronAudio();
+
+    /**
+     * ========================================================================
+     * 2. CHESS RULES & ENGINE CORE (FEN, Castling, En Passant, Promotion, Mate)
+     * ========================================================================
+     */
+    const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+    const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+
+    /** @type {Record<string, string>} */
+    const PIECE_GLYPHS = {
+      wK: '♔', wQ: '♕', wR: '♖', wB: '♗', wN: '♘', wP: '♙',
+      bK: '♚', bQ: '♛', bR: '♜', bB: '♝', bN: '♞', bP: '♟',
+    };
+
+    /** @type {Record<string, number>} */
+    const PIECE_SCORES = {
+      P: 100, N: 320, B: 330, R: 500, Q: 900, K: 20000,
+    };
+
+    /**
+     * @param {number} idx
+     * @returns {string}
+     */
+    function idxToSq(idx) {
+      const r = Math.floor(idx / 8);
+      const c = idx % 8;
+      return `${FILES[c]}${8 - r}`;
+    }
+
+    /**
+     * @param {string} sq
+     * @returns {number}
+     */
+    function sqToIdx(sq) {
+      const c = FILES.indexOf(sq[0]);
+      const r = 8 - parseInt(sq[1], 10);
+      return r * 8 + c;
+    }
+
+    /**
+     * @param {string} fen
+     */
+    function parseFEN(fen) {
+      const parts = String(fen || START_FEN).trim().split(/\s+/);
+      const rows = parts[0].split('/');
+      /** @type {(string | null)[]} */
+      const board = new Array(64).fill(null);
+
+      for (let r = 0; r < 8; r++) {
+        let c = 0;
+        const rowStr = rows[r] || '';
+        for (let i = 0; i < rowStr.length; i++) {
+          const ch = rowStr[i];
+          if (ch >= '1' && ch <= '8') {
+            c += parseInt(ch, 10);
+          } else if (c < 8) {
+            /** @type {'w' | 'b'} */
+            const color = ch === ch.toUpperCase() ? 'w' : 'b';
+            board[r * 8 + c] = `${color}${ch.toUpperCase()}`;
+            c++;
+          }
+        }
+      }
+
+      /** @type {'w' | 'b'} */
+      const turn = parts[1] === 'b' ? 'b' : 'w';
+      const castling = parts[2] || '-';
+      const ep = parts[3] && parts[3] !== '-' ? sqToIdx(parts[3]) : null;
+      const halfmove = parseInt(parts[4] || '0', 10) || 0;
+      const fullmove = parseInt(parts[5] || '1', 10) || 1;
+
+      return { board, turn, castling, ep, halfmove, fullmove };
+    }
+
+    /**
+     * @param {ReturnType<typeof parseFEN>} state
+     * @returns {string}
+     */
+    function toFEN(state) {
+      let placement = '';
+      for (let r = 0; r < 8; r++) {
+        let empty = 0;
+        for (let c = 0; c < 8; c++) {
+          const p = state.board[r * 8 + c];
+          if (!p) {
+            empty++;
+          } else {
+            if (empty > 0) {
+              placement += String(empty);
+              empty = 0;
+            }
+            placement += p[0] === 'w' ? p[1] : p[1].toLowerCase();
+          }
+        }
+        if (empty > 0) placement += String(empty);
+        if (r < 7) placement += '/';
+      }
+      const epStr = state.ep === null || state.ep < 0 ? '-' : idxToSq(state.ep);
+      return `${placement} ${state.turn} ${state.castling || '-'} ${epStr} ${state.halfmove} ${state.fullmove}`;
+    }
+
+    /**
+     * @param {(string | null)[]} board
+     * @param {number} sqIdx
+     * @param {'w' | 'b'} byColor
+     * @returns {boolean}
+     */
+    function isSquareAttacked(board, sqIdx, byColor) {
+      const r = Math.floor(sqIdx / 8);
+      const c = sqIdx % 8;
+
+      const pawnRow = byColor === 'w' ? r + 1 : r - 1;
+      if (pawnRow >= 0 && pawnRow < 8) {
+        if (c - 1 >= 0 && board[pawnRow * 8 + (c - 1)] === `${byColor}P`) return true;
+        if (c + 1 < 8 && board[pawnRow * 8 + (c + 1)] === `${byColor}P`) return true;
+      }
+
+      const knightOffsets = [[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]];
+      for (let i = 0; i < knightOffsets.length; i++) {
+        const nr = r + knightOffsets[i][0];
+        const nc = c + knightOffsets[i][1];
+        if (nr >= 0 && nr < 8 && nc >= 0 && nc < 8 && board[nr * 8 + nc] === `${byColor}N`) {
+          return true;
+        }
+      }
+
+      for (let dr = -1; dr <= 1; dr++) {
+        for (let dc = -1; dc <= 1; dc++) {
+          if (dr === 0 && dc === 0) continue;
+          const nr = r + dr;
+          const nc = c + dc;
+          if (nr >= 0 && nr < 8 && nc >= 0 && nc < 8 && board[nr * 8 + nc] === `${byColor}K`) {
+            return true;
+          }
+        }
+      }
+
+      const orthoDirs = [[-1,0],[1,0],[0,-1],[0,1]];
+      for (let i = 0; i < orthoDirs.length; i++) {
+        let nr = r + orthoDirs[i][0];
+        let nc = c + orthoDirs[i][1];
+        while (nr >= 0 && nr < 8 && nc >= 0 && nc < 8) {
+          const piece = board[nr * 8 + nc];
+          if (piece) {
+            if (piece === `${byColor}R` || piece === `${byColor}Q`) return true;
+            break;
+          }
+          nr += orthoDirs[i][0];
+          nc += orthoDirs[i][1];
+        }
+      }
+
+      const diagDirs = [[-1,-1],[-1,1],[1,-1],[1,1]];
+      for (let i = 0; i < diagDirs.length; i++) {
+        let nr = r + diagDirs[i][0];
+        let nc = c + diagDirs[i][1];
+        while (nr >= 0 && nr < 8 && nc >= 0 && nc < 8) {
+          const piece = board[nr * 8 + nc];
+          if (piece) {
+            if (piece === `${byColor}B` || piece === `${byColor}Q`) return true;
+            break;
+          }
+          nr += diagDirs[i][0];
+          nc += diagDirs[i][1];
+        }
+      }
+
+      return false;
+    }
+
+    /**
+     * @param {(string | null)[]} board
+     * @param {'w' | 'b'} color
+     * @returns {boolean}
+     */
+    function isInCheck(board, color) {
+      const kingIdx = board.indexOf(`${color}K`);
+      if (kingIdx === -1) return false;
+      /** @type {'w' | 'b'} */
+      const attacker = color === 'w' ? 'b' : 'w';
+      return isSquareAttacked(board, kingIdx, attacker);
+    }
+
+    /**
+     * @param {ReturnType<typeof parseFEN>} state
+     * @param {{ from: number, to: number, promotion?: string | null, castle?: string, enPassant?: boolean }} move
+     */
+    function applyMoveRaw(state, move) {
+      const board = state.board.slice();
+      const movingPiece = board[move.from];
+      if (!movingPiece) {
+        return { ...state, board, captured: null };
+      }
+      /** @type {'w' | 'b'} */
+      const color = movingPiece[0] === 'b' ? 'b' : 'w';
+      const pieceType = movingPiece[1];
+      const directCaptured = board[move.to];
+      let epCaptured = null;
+
+      board[move.from] = null;
+      board[move.to] = move.promotion ? `${color}${move.promotion}` : movingPiece;
+
+      if (pieceType === 'P' && move.to === state.ep && !directCaptured) {
+        const capIdx = color === 'w' ? move.to + 8 : move.to - 8;
+        epCaptured = board[capIdx] || null;
+        board[capIdx] = null;
+      }
+
+      if (pieceType === 'K' && Math.abs(move.to - move.from) === 2) {
+        if (move.to === 62) { board[61] = board[63]; board[63] = null; }
+        if (move.to === 58) { board[59] = board[56]; board[56] = null; }
+        if (move.to === 6)  { board[5]  = board[7];  board[7]  = null; }
+        if (move.to === 2)  { board[3]  = board[0];  board[0]  = null; }
+      }
+
+      let castling = state.castling;
+      if (movingPiece === 'wK') castling = castling.replace('K', '').replace('Q', '');
+      if (movingPiece === 'bK') castling = castling.replace('k', '').replace('q', '');
+      if (move.from === 63 || move.to === 63) castling = castling.replace('K', '');
+      if (move.from === 56 || move.to === 56) castling = castling.replace('Q', '');
+      if (move.from === 7  || move.to === 7)  castling = castling.replace('k', '');
+      if (move.from === 0  || move.to === 0)  castling = castling.replace('q', '');
+      if (!castling) castling = '-';
+
+      let ep = null;
+      if (pieceType === 'P' && Math.abs(move.to - move.from) === 16) {
+        ep = (move.from + move.to) / 2;
+      }
+
+      /** @type {'w' | 'b'} */
+      const nextTurn = color === 'w' ? 'b' : 'w';
+      const captured = directCaptured || epCaptured;
+      const halfmove = (pieceType === 'P' || captured) ? 0 : state.halfmove + 1;
+      const fullmove = color === 'b' ? state.fullmove + 1 : state.fullmove;
+
+      return { board, turn: nextTurn, castling, ep, halfmove, fullmove, captured };
+    }
+
+    /**
+     * @param {ReturnType<typeof parseFEN>} state
+     * @param {number | null} onlyFrom
+     */
+    function generateLegalMoves(state, onlyFrom = null) {
+      const moves = [];
+      const { board, turn, castling, ep } = state;
+      /** @type {'w' | 'b'} */
+      const opp = turn === 'w' ? 'b' : 'w';
+      const start = onlyFrom !== null ? onlyFrom : 0;
+      const end = onlyFrom !== null ? onlyFrom + 1 : 64;
+
+      const pushIfLegal = (from, to, promotion = null, flags = {}) => {
+        const candidate = { from, to, promotion, ...flags };
+        const next = applyMoveRaw(state, candidate);
+        if (!isInCheck(next.board, turn)) {
+          moves.push(candidate);
+        }
+      };
+
+      for (let i = start; i < end; i++) {
+        const piece = board[i];
+        if (!piece || piece[0] !== turn) continue;
+        const type = piece[1];
+        const r = Math.floor(i / 8);
+        const c = i % 8;
+
+        if (type === 'P') {
+          const dir = turn === 'w' ? -1 : 1;
+          const startRow = turn === 'w' ? 6 : 1;
+          const promoRow = turn === 'w' ? 0 : 7;
+          const r1 = r + dir;
+
+          if (r1 >= 0 && r1 < 8) {
+            const f1 = r1 * 8 + c;
+            if (!board[f1]) {
+              if (r1 === promoRow) {
+                ['Q', 'R', 'B', 'N'].forEach((pr) => pushIfLegal(i, f1, pr));
+              } else {
+                pushIfLegal(i, f1);
+                if (r === startRow) {
+                  const f2 = (r + dir * 2) * 8 + c;
+                  if (!board[f2]) pushIfLegal(i, f2);
+                }
+              }
+            }
+
+            [-1, 1].forEach((dc) => {
+              const nc = c + dc;
+              if (nc >= 0 && nc < 8) {
+                const capIdx = r1 * 8 + nc;
+                if (board[capIdx] && board[capIdx][0] === opp) {
+                  if (r1 === promoRow) {
+                    ['Q', 'R', 'B', 'N'].forEach((pr) => pushIfLegal(i, capIdx, pr, { capture: true }));
+                  } else {
+                    pushIfLegal(i, capIdx, null, { capture: true });
+                  }
+                } else if (capIdx === ep) {
+                  pushIfLegal(i, capIdx, null, { capture: true, enPassant: true });
+                }
+              }
+            });
+          }
+        } else if (type === 'N') {
+          const jumps = [[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]];
+          for (let j = 0; j < jumps.length; j++) {
+            const nr = r + jumps[j][0];
+            const nc = c + jumps[j][1];
+            if (nr >= 0 && nr < 8 && nc >= 0 && nc < 8) {
+              const to = nr * 8 + nc;
+              if (!board[to] || board[to][0] === opp) {
+                pushIfLegal(i, to, null, { capture: !!board[to] });
+              }
+            }
+          }
+        } else if (type === 'B' || type === 'R' || type === 'Q') {
+          const dirs = [];
+          if (type === 'B' || type === 'Q') dirs.push([-1,-1],[-1,1],[1,-1],[1,1]);
+          if (type === 'R' || type === 'Q') dirs.push([-1,0],[1,0],[0,-1],[0,1]);
+          for (let d = 0; d < dirs.length; d++) {
+            let nr = r + dirs[d][0];
+            let nc = c + dirs[d][1];
+            while (nr >= 0 && nr < 8 && nc >= 0 && nc < 8) {
+              const to = nr * 8 + nc;
+              if (!board[to]) {
+                pushIfLegal(i, to);
+              } else {
+                if (board[to][0] === opp) pushIfLegal(i, to, null, { capture: true });
+                break;
+              }
+              nr += dirs[d][0];
+              nc += dirs[d][1];
+            }
+          }
+        } else if (type === 'K') {
+          for (let dr = -1; dr <= 1; dr++) {
+            for (let dc = -1; dc <= 1; dc++) {
+              if (dr === 0 && dc === 0) continue;
+              const nr = r + dr;
+              const nc = c + dc;
+              if (nr >= 0 && nr < 8 && nc >= 0 && nc < 8) {
+                const to = nr * 8 + nc;
+                if (!board[to] || board[to][0] === opp) {
+                  pushIfLegal(i, to, null, { capture: !!board[to] });
+                }
+              }
+            }
+          }
+          if (!isInCheck(board, turn)) {
+            if (turn === 'w' && i === 60) {
+              if (castling.includes('K') && !board[61] && !board[62] && !isSquareAttacked(board, 61, 'b') && !isSquareAttacked(board, 62, 'b')) {
+                pushIfLegal(i, 62, null, { castle: 'K' });
+              }
+              if (castling.includes('Q') && !board[59] && !board[58] && !board[57] && !isSquareAttacked(board, 59, 'b') && !isSquareAttacked(board, 58, 'b')) {
+                pushIfLegal(i, 58, null, { castle: 'Q' });
+              }
+            }
+            if (turn === 'b' && i === 4) {
+              if (castling.includes('k') && !board[5] && !board[6] && !isSquareAttacked(board, 5, 'w') && !isSquareAttacked(board, 6, 'w')) {
+                pushIfLegal(i, 6, null, { castle: 'k' });
+              }
+              if (castling.includes('q') && !board[3] && !board[2] && !board[1] && !isSquareAttacked(board, 3, 'w') && !isSquareAttacked(board, 2, 'w')) {
+                pushIfLegal(i, 2, null, { castle: 'q' });
+              }
+            }
+          }
+        }
+      }
+
+      return moves;
+    }
+
+    /**
+     * @param {ReturnType<typeof parseFEN>} state
+     */
+    function getGameStatus(state) {
+      const legal = generateLegalMoves(state);
+      const inCheck = isInCheck(state.board, state.turn);
+      if (legal.length === 0) {
+        if (inCheck) {
+          return {
+            over: true,
+            result: state.turn === 'w' ? '0-1' : '1-0',
+            reason: 'Checkmate',
+            inCheck: true,
+          };
+        }
+        return { over: true, result: '1/2-1/2', reason: 'Stalemate', inCheck: false };
+      }
+      if (state.halfmove >= 100) {
+        return { over: true, result: '1/2-1/2', reason: '50-move rule', inCheck };
+      }
+      const pieces = state.board.filter(Boolean);
+      if (pieces.length <= 2) {
+        return { over: true, result: '1/2-1/2', reason: 'Insufficient material', inCheck };
+      }
+      return { over: false, result: '*', reason: '', inCheck };
+    }
+
+    /**
+     * @param {ReturnType<typeof parseFEN>} state
+     * @param {{ from: number, to: number, promotion?: string | null, castle?: string, enPassant?: boolean }} move
+     */
+    function formatSAN(state, move) {
+      if (move.castle === 'K' || move.castle === 'k') return 'O-O';
+      if (move.castle === 'Q' || move.castle === 'q') return 'O-O-O';
+      const piece = state.board[move.from];
+      if (!piece) return `${idxToSq(move.from)}${idxToSq(move.to)}`;
+      const type = piece[1];
+      const dest = idxToSq(move.to);
+      const isCap = !!state.board[move.to] || !!move.enPassant;
+      const fromFile = FILES[move.from % 8];
+      let san = type === 'P' ? (isCap ? `${fromFile}x${dest}` : dest) : `${type}${isCap ? 'x' : ''}${dest}`;
+      if (move.promotion) san += `=${move.promotion}`;
+      const next = applyMoveRaw(state, move);
+      const status = getGameStatus(next);
+      if (status.reason === 'Checkmate') san += '#';
+      else if (status.inCheck) san += '+';
+      return san;
+    }
+
+    /**
+     * Material + center helper for local sparring / analysis preview.
+     * Note: Full Stockfish WASM worker integration is documented as external dependency in Phase 4.
+     * @param {ReturnType<typeof parseFEN>} state
+     */
+    function evaluateHeuristic(state) {
+      let score = 0;
+      for (let i = 0; i < 64; i++) {
+        const p = state.board[i];
+        if (!p) continue;
+        const val = PIECE_SCORES[p[1]] || 0;
+        const r = Math.floor(i / 8);
+        const c = i % 8;
+        const centerBonus = (r >= 2 && r <= 5 && c >= 2 && c <= 5) ? 14 : 0;
+        score += p[0] === 'w' ? (val + centerBonus) : -(val + centerBonus);
+      }
+      return score;
+    }
+
+    function chooseLocalSparringMove(state, tierIndex = 2) {
+      const legal = generateLegalMoves(state);
+      if (legal.length === 0) return null;
+      const maximizing = state.turn === 'w';
+      const noiseRange = Math.max(0, (6 - tierIndex) * 55);
+      let best = legal[0];
+      let bestScore = maximizing ? -Infinity : Infinity;
+
+      for (let i = 0; i < legal.length; i++) {
+        const next = applyMoveRaw(state, legal[i]);
+        let ev = evaluateHeuristic(next);
+        if (noiseRange > 0) {
+          ev += (Math.random() - 0.5) * 2 * noiseRange;
+        }
+        if (maximizing ? ev > bestScore : ev < bestScore) {
+          bestScore = ev;
+          best = legal[i];
+        }
+      }
+      return best;
+    }
+
+    /**
+     * ========================================================================
+     * 3. REUSABLE CHESSBOARD COMPONENT (With Safe Default Props)
+     * Works safely in Play, AI Opponent, and Analysis even when optional
+     * props are omitted.
+     * ========================================================================
+     */
+    function renderChessBoard({
+      state = parseFEN(START_FEN),
+      onMove = null,
+      orientation = 'w',
+      interactive = true,
+      lastMove = null,
+      selectedSquare = null,
+      legalTargets = [],
+      highlightSquares = [],
+      boardTheme = 'obsidian',
+      maxWidthClass = 'max-w-[500px]',
+    } = {}) {
+      const safeState = state && Array.isArray(state.board) ? state : parseFEN(START_FEN);
+      const themeMap = {
+        obsidian: { light: 'bg-[#262931]', dark: 'bg-[#111216]', coord: 'text-zinc-500' },
+        graphite: { light: 'bg-[#383d47]', dark: 'bg-[#191c22]', coord: 'text-zinc-400' },
+        silver:   { light: 'bg-[#d4d4d8]', dark: 'bg-[#27272a]', coord: 'text-zinc-600' },
+      };
+      const palette = themeMap[boardTheme] || themeMap.obsidian;
+
+      const kingIdx = isInCheck(safeState.board, safeState.turn)
+        ? safeState.board.indexOf(`${safeState.turn}K`)
+        : -1;
+
+      const indices = [];
+      for (let i = 0; i < 64; i++) indices.push(i);
+      const ordered = orientation === 'b' ? indices.reverse() : indices;
+
+      const cellsHtml = ordered.map((idx, pos) => {
+        const r = Math.floor(idx / 8);
+        const c = idx % 8;
+        const isLight = (r + c) % 2 === 0;
+        const piece = safeState.board[idx];
+        const isSelected = selectedSquare === idx;
+        const isLegal = Array.isArray(legalTargets) && legalTargets.includes(idx);
+        const isLast = lastMove && (lastMove.from === idx || lastMove.to === idx);
+        const isCheck = idx === kingIdx;
+        const isHint = Array.isArray(highlightSquares) && highlightSquares.includes(idx);
+
+        const renderRow = Math.floor(pos / 8);
+        const renderCol = pos % 8;
+
+        const pieceColorClass = piece
+          ? piece[0] === 'w'
+            ? 'text-[#FAFAFA]'
+            : boardTheme === 'silver'
+            ? 'text-[#09090B]'
+            : 'text-[#9498A4]'
+          : '';
+
+        return `
+          <button
+            type="button"
+            data-sq="${idx}"
+            aria-label="Square ${idxToSq(idx)}${piece ? ` occupied by ${piece}` : ''}"
+            class="z-square relative flex items-center justify-center w-full h-full focus:outline-none ${
+              isLight ? palette.light : palette.dark
+            } ${isSelected ? 'ring-2 ring-inset ring-zinc-100 bg-white/10' : ''} ${
+              isLast ? 'bg-zinc-200/10' : ''
+            } ${isCheck ? 'bg-rose-600/35' : ''} ${
+              isHint ? 'ring-2 ring-inset ring-zinc-300/70' : ''
+            } ${interactive ? 'cursor-pointer' : 'cursor-default'}"
+          >
+            ${
+              renderCol === 0
+                ? `<span class="absolute top-0.5 left-1 font-mono-tech text-[9px] sm:text-[10px] leading-none pointer-events-none ${palette.coord}">${8 - r}</span>`
+                : ''
+            }
+            ${
+              renderRow === 7
+                ? `<span class="absolute bottom-0.5 right-1 font-mono-tech text-[9px] sm:text-[10px] leading-none pointer-events-none ${palette.coord}">${FILES[c]}</span>`
+                : ''
+            }
+            ${
+              isLegal && !piece
+                ? '<span class="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-zinc-100/40 pointer-events-none"></span>'
+                : ''
+            }
+            ${
+              isLegal && piece
+                ? '<span class="absolute inset-1 rounded-full border-2 border-zinc-100/55 pointer-events-none"></span>'
+                : ''
+            }
+            ${
+              piece
+                ? `<span class="z-piece text-[clamp(1.55rem,5vw,3.15rem)] leading-none select-none pointer-events-none drop-shadow-[0_2px_4px_rgba(0,0,0,0.65)] ${pieceColorClass}">${PIECE_GLYPHS[piece] || ''}</span>`
+                : ''
+            }
+          </button>
+        `;
+      }).join('');
+
+      return `
+        <div class="w-full ${maxWidthClass} aspect-square rounded-xl overflow-hidden border border-white/15 shadow-[0_24px_70px_rgba(0,0,0,0.7)] grid grid-cols-8 grid-rows-8">
+          ${cellsHtml}
+        </div>
+      `;
+    }
+
+    /**
+     * ========================================================================
+     * 4. CURRICULUM LESSONS, VERIFIED PUZZLES & SAMPLE GAME
+     * ========================================================================
+     */
+    const LESSONS = [
+      {
+        id: 'l1',
+        title: '01 · Center Control',
+        fen: START_FEN,
+        prompt: 'Advance the King’s pawn from e2 to e4 to contest the center.',
+        from: 'e2',
+        to: 'e4',
+        note: 'Central pawns claim key squares and open lines for minor pieces.',
+      },
+      {
+        id: 'l2',
+        title: '02 · Knight Development',
+        fen: 'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2',
+        prompt: 'Develop your Knight from g1 to f3.',
+        from: 'g1',
+        to: 'f3',
+        note: 'Nf3 develops toward the center and pressures Black’s e5 pawn.',
+      },
+      {
+        id: 'l3',
+        title: '03 · Back-Rank Checkmate',
+        fen: '6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1',
+        prompt: 'Deliver checkmate by moving your Rook from d1 to d8.',
+        from: 'd1',
+        to: 'd8',
+        note: 'Rd8# traps the King along the 8th rank because its own pawns block escape.',
+      },
+      {
+        id: 'l4',
+        title: '04 · Pawn Promotion',
+        fen: '4k3/4P3/8/8/8/8/8/4K3 w - - 0 1',
+        prompt: 'Push the pawn from e7 to e8 to promote to a Queen.',
+        from: 'e7',
+        to: 'e8',
+        promotion: 'Q',
+        note: 'Reaching the final rank promotes the pawn to a Queen.',
+      },
+    ];
+
+    const PUZZLES = [
+      {
+        id: 'p1',
+        title: 'Scholar Finish (Mate in 1)',
+        fen: 'r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4',
+        from: 'h5',
+        to: 'f7',
+        hint: 'Queen takes f7 supported by the Bishop on c4.',
+      },
+      {
+        id: 'p2',
+        title: 'Rook Infiltration (Mate in 1)',
+        fen: '6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 1',
+        from: 'e1',
+        to: 'e8',
+        hint: 'Use the open e-file to strike the back rank.',
+      },
+    ];
+
+    const SAMPLE_GAME_MOVES = [
+      { from: 'e2', to: 'e4' },
+      { from: 'e7', to: 'e5' },
+      { from: 'g1', to: 'f3' },
+      { from: 'b8', to: 'c6' },
+      { from: 'f1', to: 'c4' },
+      { from: 'f8', to: 'c5' },
+    ];
+
+    /**
+     * ========================================================================
+     * 5. APPLICATION STATE & RENDERER
+     * ========================================================================
+     */
+    const state = {
+      view: 'play', // 'play' | 'ai' | 'analysis' | 'learn' | 'status'
+      boardTheme: 'obsidian',
+      soundEnabled: true,
+      // Play view state
+      playHistory: [{ state: parseFEN(START_FEN), san: null, move: null }],
+      playCursor: 0,
+      playOrientation: 'w',
+      selectedSq: null,
+      // AI view state
+      aiTier: 2,
+      aiHistory: [{ state: parseFEN(START_FEN), san: null, move: null }],
+      aiThinking: false,
+      // Analysis view state (intentionally passes minimal props to verify defaults)
+      analysisStep: 0,
+      // Lessons & Puzzles state
+      learnTab: 'lessons', // 'lessons' | 'puzzles'
+      lessonIdx: 0,
+      puzzleIdx: 0,
+      learnFeedback: '',
+      puzzleHint: false,
+      completedLessons: [],
+      solvedPuzzles: [],
+    };
+
+    function getLegalTargetsFor(boardState, fromIdx) {
+      if (fromIdx === null || fromIdx === undefined) return [];
+      return generateLegalMoves(boardState, fromIdx).map((m) => m.to);
+    }
+
+    function executeMoveOnState(boardState, move) {
+      const san = formatSAN(boardState, move);
+      const next = applyMoveRaw(boardState, move);
+      const status = getGameStatus(next);
+      if (status.over) zayronAudio.gameOver();
+      else if (status.inCheck) zayronAudio.check();
+      else if (next.captured) zayronAudio.capture();
+      else zayronAudio.move();
+      return { next, san };
+    }
+
+    function setView(nextView) {
+      zayronAudio.unlock();
+      state.view = nextView;
+      state.selectedSq = null;
+      render();
+    }
+
+    function renderNav() {
+      const tabs = [
+        { id: 'play', label: 'Play Board' },
+        { id: 'ai', label: 'AI Opponent' },
+        { id: 'analysis', label: 'Analysis' },
+        { id: 'learn', label: 'Lessons & Puzzles' },
+        { id: 'status', label: 'Profile & Status' },
+      ];
+
+      return `
+        <header class="sticky top-0 z-20 bg-[#050507]/90 backdrop-blur-md border-b border-white/10">
+          <div class="max-w-6xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+              <div class="w-8 h-8 rounded-lg bg-[#0F1013] border border-white/15 flex items-center justify-center font-mono-tech text-sm font-semibold text-zinc-100">
+                Λ
+              </div>
+              <div>
+                <div class="flex items-center gap-2">
+                  <span class="text-sm font-semibold tracking-[0.2em] text-zinc-100">ZΛYRON CHESS</span>
+                  <span class="hidden sm:inline font-mono-tech text-[10px] text-zinc-500">ZΛYRON INC.</span>
+                </div>
+                <p class="font-mono-tech text-[10px] tracking-wider text-zinc-500">
+                  THIS IS ZAYRON. — BUILT TO CREATE THE FUTURE.
+                </p>
+              </div>
+            </div>
+
+            <nav aria-label="Primary Navigation" class="flex items-center gap-1 overflow-x-auto max-w-full py-0.5">
+              ${tabs
+                .map((t) => {
+                  const active = state.view === t.id;
+                  return `
+                    <button
+                      type="button"
+                      data-nav="${t.id}"
+                      class="px-3 py-1.5 rounded-lg text-xs whitespace-nowrap transition ${
+                        active
+                          ? 'bg-zinc-100 text-[#050507] font-semibold'
+                          : 'text-zinc-400 hover:text-zinc-100 hover:bg-white/5'
+                      }"
+                    >
+                      ${t.label}
+                    </button>
+                  `;
+                })
+                .join('')}
+            </nav>
+          </div>
+        </header>
+      `;
+    }
+
+    function renderPlayView() {
+      const current = state.playHistory[state.playCursor] || state.playHistory[0];
+      const status = getGameStatus(current.state);
+      const legalTargets = getLegalTargetsFor(current.state, state.selectedSq);
+      const moves = state.playHistory.slice(1);
+
+      return `
+        <div class="grid lg:grid-cols-12 gap-6 items-start z-animate-in">
+          <div class="lg:col-span-7 flex flex-col items-center">
+            <div class="w-full max-w-[500px] flex items-center justify-between mb-3 text-xs font-mono-tech">
+              <div class="flex items-center gap-2">
+                <span class="w-2 h-2 rounded-full ${current.state.turn === 'w' ? 'bg-zinc-100' : 'bg-zinc-500'}"></span>
+                <span class="text-zinc-200">
+                  ${status.over ? `${status.reason} (${status.result})` : `${current.state.turn === 'w' ? 'White' : 'Black'} to move`}
+                </span>
+                ${status.inCheck && !status.over ? '<span class="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/30 text-[10px]">CHECK</span>' : ''}
+              </div>
+              <span class="text-zinc-500">Fullmove ${current.state.fullmove}</span>
+            </div>
+
+            ${renderChessBoard({
+              state: current.state,
+              orientation: state.playOrientation,
+              interactive: !status.over,
+              lastMove: current.move,
+              selectedSquare: state.selectedSq,
+              legalTargets,
+              boardTheme: state.boardTheme,
+            })}
+
+            <div class="w-full max-w-[500px] flex flex-wrap items-center gap-2 mt-4">
+              <button type="button" id="btn-play-reset" class="px-3.5 py-2 rounded-lg bg-zinc-100 text-[#050507] text-xs font-semibold hover:bg-white transition">
+                Reset Board
+              </button>
+              <button type="button" id="btn-play-flip" class="px-3.5 py-2 rounded-lg z-panel text-xs text-zinc-200">
+                Flip Board
+              </button>
+              <button type="button" id="btn-play-undo" class="px-3.5 py-2 rounded-lg z-panel text-xs text-zinc-200 ${state.playCursor === 0 ? 'opacity-40 pointer-events-none' : ''}">
+                Undo
+              </button>
+              <select id="sel-board-theme" aria-label="Board theme" class="px-3 py-2 rounded-lg z-panel text-xs text-zinc-200 outline-none">
+                <option value="obsidian" ${state.boardTheme === 'obsidian' ? 'selected' : ''}>Obsidian</option>
+                <option value="graphite" ${state.boardTheme === 'graphite' ? 'selected' : ''}>Graphite</option>
+                <option value="silver" ${state.boardTheme === 'silver' ? 'selected' : ''}>Silver</option>
+              </select>
+              <button type="button" id="btn-toggle-sound" class="px-3 py-2 rounded-lg z-panel text-xs font-mono-tech text-zinc-300">
+                Audio: ${state.soundEnabled ? 'ON' : 'OFF'}
+              </button>
+            </div>
+          </div>
+
+          <div class="lg:col-span-5 z-panel rounded-2xl p-5 space-y-4">
+            <div class="flex items-center justify-between">
+              <h2 class="text-sm font-semibold text-zinc-100">Move History</h2>
+              <span class="font-mono-tech text-xs text-zinc-500">${moves.length} plies</span>
+            </div>
+            <div class="h-60 overflow-y-auto rounded-xl bg-[#050507] border border-white/10 p-3 font-mono-tech text-xs space-y-1">
+              ${
+                moves.length === 0
+                  ? '<p class="text-zinc-600 text-center pt-20">Select a piece to make the first move.</p>'
+                  : Array.from({ length: Math.ceil(moves.length / 2) })
+                      .map((_, rowIdx) => {
+                        const wMove = moves[rowIdx * 2];
+                        const bMove = moves[rowIdx * 2 + 1];
+                        return `
+                          <div class="grid grid-cols-12 gap-2 py-0.5 text-zinc-300">
+                            <span class="col-span-2 text-zinc-600">${rowIdx + 1}.</span>
+                            <span class="col-span-5">${wMove ? wMove.san : ''}</span>
+                            <span class="col-span-5">${bMove ? bMove.san : ''}</span>
+                          </div>
+                        `;
+                      })
+                      .join('')
+              }
+            </div>
+            <p class="font-mono-tech text-[11px] text-zinc-500 break-all">
+              FEN: ${toFEN(current.state)}
+            </p>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderAIView() {
+      const tiers = ['Rookie', 'Beginner', 'Intermediate', 'Advanced', 'Expert', 'Master', 'Grandmaster'];
+      const current = state.aiHistory[state.aiHistory.length - 1];
+      const status = getGameStatus(current.state);
+      const legalTargets = current.state.turn === 'w' && !state.aiThinking ? getLegalTargetsFor(current.state, state.selectedSq) : [];
+
+      return `
+        <div class="grid lg:grid-cols-12 gap-6 items-start z-animate-in">
+          <div class="lg:col-span-7 flex flex-col items-center">
+            <div class="w-full max-w-[500px] flex items-center justify-between mb-3 text-xs font-mono-tech">
+              <span class="text-zinc-200">Tier: ${tiers[state.aiTier]}</span>
+              <span class="text-zinc-400">${state.aiThinking ? 'Sparring move...' : status.over ? status.result : 'Your Turn (White)'}</span>
+            </div>
+
+            ${renderChessBoard({
+              state: current.state,
+              interactive: !status.over && !state.aiThinking && current.state.turn === 'w',
+              lastMove: current.move,
+              selectedSquare: state.selectedSq,
+              legalTargets,
+              boardTheme: state.boardTheme,
+            })}
+
+            <div class="w-full max-w-[500px] flex gap-2 mt-4">
+              <button type="button" id="btn-ai-reset" class="px-4 py-2 rounded-lg bg-zinc-100 text-[#050507] text-xs font-semibold">
+                New AI Match
+              </button>
+            </div>
+          </div>
+
+          <div class="lg:col-span-5 z-panel rounded-2xl p-5 space-y-4">
+            <h2 class="text-sm font-semibold text-zinc-100">AI Difficulty Tiers</h2>
+            <div class="space-y-1.5">
+              ${tiers
+                .map(
+                  (label, idx) => `
+                <button
+                  type="button"
+                  data-ai-tier="${idx}"
+                  class="w-full px-3.5 py-2 rounded-xl border text-left text-xs flex items-center justify-between transition ${
+                    state.aiTier === idx
+                      ? 'bg-zinc-100 text-[#050507] border-zinc-100 font-semibold'
+                      : 'bg-[#050507] text-zinc-300 border-white/10 hover:border-white/20'
+                  }"
+                >
+                  <span>${idx + 1}. ${label}</span>
+                  <span class="font-mono-tech text-[10px] opacity-75">Local Sparring</span>
+                </button>
+              `
+                )
+                .join('')}
+            </div>
+            <div class="p-3 rounded-xl bg-[#050507] border border-white/10 text-[11px] text-zinc-400 leading-relaxed">
+              <strong class="text-zinc-200">Engine Disclosure:</strong> Active moves currently use a lightweight browser heuristic sparring selector. Full Stockfish WASM Web Worker integration (with centipawn/mate search and request cancellation) is pending bundled WASM worker assets.
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderAnalysisView() {
+      const positions = [parseFEN(START_FEN)];
+      const sans = ['Start'];
+      let cursor = positions[0];
+      for (let i = 0; i < SAMPLE_GAME_MOVES.length; i++) {
+        const m = SAMPLE_GAME_MOVES[i];
+        const moveObj = { from: sqToIdx(m.from), to: sqToIdx(m.to) };
+        sans.push(formatSAN(cursor, moveObj));
+        cursor = applyMoveRaw(cursor, moveObj);
+        positions.push(cursor);
+      }
+
+      const safeIdx = Math.max(0, Math.min(state.analysisStep, positions.length - 1));
+      const pos = positions[safeIdx];
+      const cp = evaluateHeuristic(pos);
+
+      return `
+        <div class="grid lg:grid-cols-12 gap-6 items-start z-animate-in">
+          <div class="lg:col-span-7 flex flex-col items-center space-y-3">
+            <div class="w-full max-w-[500px] flex items-center justify-between text-xs font-mono-tech">
+              <span class="text-zinc-200">Move ${safeIdx}/${positions.length - 1} · ${sans[safeIdx]}</span>
+              <span class="text-zinc-400">Heuristic Eval: ${cp >= 0 ? `+${(cp / 100).toFixed(2)}` : (cp / 100).toFixed(2)}</span>
+            </div>
+
+            <!-- Intentionally omitting optional props to verify ChessBoard default props -->
+            ${renderChessBoard({
+              state: pos,
+              interactive: false,
+              boardTheme: state.boardTheme,
+            })}
+
+            <div class="flex gap-2">
+              <button type="button" id="btn-an-prev" class="px-3.5 py-2 rounded-lg z-panel text-xs text-zinc-200">Prev</button>
+              <button type="button" id="btn-an-next" class="px-3.5 py-2 rounded-lg z-panel text-xs text-zinc-200">Next</button>
+            </div>
+          </div>
+
+          <div class="lg:col-span-5 z-panel rounded-2xl p-5 space-y-3">
+            <h2 class="text-sm font-semibold text-zinc-100">Move Quality Classification</h2>
+            <p class="text-xs text-zinc-400 leading-relaxed">
+              True engine-backed classification (Normal / Good / Excellent / Brilliant) requires multi-PV Stockfish evaluation before and after each move. Heuristic centipawn deltas are displayed here without fabricating <span class="text-zinc-200">Brilliant</span> labels.
+            </p>
+            <div class="flex flex-wrap gap-1.5 pt-1">
+              ${sans
+                .slice(1)
+                .map(
+                  (san, i) => `
+                <button
+                  type="button"
+                  data-an-step="${i + 1}"
+                  class="px-2.5 py-1 rounded-md font-mono-tech text-xs border ${
+                    safeIdx === i + 1
+                      ? 'bg-zinc-100 text-[#050507] border-zinc-100 font-semibold'
+                      : 'bg-[#050507] text-zinc-300 border-white/10'
+                  }"
+                >
+                  ${i + 1}. ${san}
+                </button>
+              `
+                )
+                .join('')}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderLearnView() {
+      const isLessons = state.learnTab === 'lessons';
+      const item = isLessons ? LESSONS[state.lessonIdx] : PUZZLES[state.puzzleIdx];
+      const boardState = parseFEN(item.fen);
+      const legalTargets = getLegalTargetsFor(boardState, state.selectedSq);
+
+      return `
+        <div class="grid lg:grid-cols-12 gap-6 items-start z-animate-in">
+          <div class="lg:col-span-4 z-panel rounded-2xl p-4 space-y-3">
+            <div class="flex gap-2">
+              <button type="button" data-learn-tab="lessons" class="flex-1 py-2 rounded-lg text-xs font-medium ${isLessons ? 'bg-zinc-100 text-[#050507] font-semibold' : 'bg-[#050507] text-zinc-400'}">
+                Lessons (${state.completedLessons.length}/${LESSONS.length})
+              </button>
+              <button type="button" data-learn-tab="puzzles" class="flex-1 py-2 rounded-lg text-xs font-medium ${!isLessons ? 'bg-zinc-100 text-[#050507] font-semibold' : 'bg-[#050507] text-zinc-400'}">
+                Puzzles (${state.solvedPuzzles.length}/${PUZZLES.length})
+              </button>
+            </div>
+
+            <div class="space-y-1.5">
+              ${(isLessons ? LESSONS : PUZZLES)
+                .map((entry, idx) => {
+                  const active = (isLessons ? state.lessonIdx : state.puzzleIdx) === idx;
+                  const done = isLessons
+                    ? state.completedLessons.includes(entry.id)
+                    : state.solvedPuzzles.includes(entry.id);
+                  return `
+                    <button
+                      type="button"
+                      data-learn-select="${idx}"
+                      class="w-full px-3 py-2.5 rounded-xl border text-left text-xs flex items-center justify-between ${
+                        active ? 'bg-[#16181D] border-white/25 text-zinc-100' : 'bg-[#050507] border-white/10 text-zinc-400'
+                      }"
+                    >
+                      <span>${entry.title}</span>
+                      <span class="font-mono-tech text-[10px]">${done ? 'DONE' : 'OPEN'}</span>
+                    </button>
+                  `;
+                })
+                .join('')}
+            </div>
+          </div>
+
+          <div class="lg:col-span-8 flex flex-col items-center space-y-4">
+            <div class="w-full max-w-[460px] z-panel rounded-xl p-4">
+              <h2 class="text-sm font-semibold text-zinc-100">${item.title}</h2>
+              <p class="text-xs text-zinc-400 mt-1">${isLessons ? item.prompt : 'Find the winning move for White.'}</p>
+            </div>
+
+            ${renderChessBoard({
+              state: boardState,
+              selectedSquare: state.selectedSq,
+              legalTargets,
+              boardTheme: state.boardTheme,
+              maxWidthClass: 'max-w-[460px]',
+            })}
+
+            <div class="w-full max-w-[460px] flex items-center justify-between gap-2">
+              <span class="text-xs text-zinc-300">
+                ${state.learnFeedback || (state.puzzleHint && item.hint ? `Hint: ${item.hint}` : '')}
+              </span>
+              ${
+                !isLessons
+                  ? `<button type="button" id="btn-puzzle-hint" class="px-3 py-1.5 rounded-lg z-panel text-xs text-zinc-200 shrink-0">Toggle Hint</button>`
+                  : ''
+              }
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderStatusView() {
+      return `
+        <div class="max-w-3xl space-y-6 z-animate-in">
+          <div class="z-panel rounded-2xl p-6 space-y-2">
+            <span class="font-mono-tech text-[10px] uppercase tracking-widest text-zinc-500">Guest Session · Local State</span>
+            <h2 class="text-xl font-semibold text-zinc-100">ZΛYRON CHESS Platform Status</h2>
+            <p class="text-xs text-zinc-400 leading-relaxed">
+              No synthetic or inflated rating/win-loss stats are shown as live account data. Sessions run locally in memory during this preview.
+            </p>
+          </div>
+
+          <div class="grid sm:grid-cols-3 gap-4">
+            <div class="z-panel rounded-2xl p-4 space-y-1.5">
+              <p class="font-mono-tech text-[10px] uppercase text-zinc-400">Stockfish WASM</p>
+              <p class="text-xs font-semibold text-zinc-100">External Dependency</p>
+              <p class="text-[11px] text-zinc-500 leading-relaxed">Requires Stockfish WASM worker file &amp; Web Worker bridge for deep search and centipawn/mate evaluation.</p>
+            </div>
+            <div class="z-panel rounded-2xl p-4 space-y-1.5">
+              <p class="font-mono-tech text-[10px] uppercase text-zinc-400">Multiplayer &amp; Profiles</p>
+              <p class="text-xs font-semibold text-zinc-100">Backend Required</p>
+              <p class="text-[11px] text-zinc-500 leading-relaxed">Requires WebSocket server, authoritative move validation, and persistent database for registered accounts.</p>
+            </div>
+            <div class="z-panel rounded-2xl p-4 space-y-1.5">
+              <p class="font-mono-tech text-[10px] uppercase text-zinc-400">Spotify Sync</p>
+              <p class="text-xs font-semibold text-zinc-100">Credentials Required</p>
+              <p class="text-[11px] text-zinc-500 leading-relaxed">Requires Spotify OAuth client credentials and backend token exchange; never hardcoded in client HTML.</p>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function render() {
+      const root = document.getElementById('app');
+      if (!root) return;
+
+      let bodyHtml = '';
+      if (state.view === 'play') bodyHtml = renderPlayView();
+      else if (state.view === 'ai') bodyHtml = renderAIView();
+      else if (state.view === 'analysis') bodyHtml = renderAnalysisView();
+      else if (state.view === 'learn') bodyHtml = renderLearnView();
+      else if (state.view === 'status') bodyHtml = renderStatusView();
+
+      root.innerHTML = `
+        ${renderNav()}
+        <main class="flex-1 max-w-6xl w-full mx-auto px-4 py-6">
+          ${bodyHtml}
+        </main>
+      `;
+
+      bindEvents();
+    }
+
+    function handleBoardSquareClick(sqIdx) {
+      zayronAudio.unlock();
+
+      if (state.view === 'play') {
+        const current = state.playHistory[state.playCursor] || state.playHistory[0];
+        if (getGameStatus(current.state).over) return;
+
+        if (state.selectedSq !== null) {
+          const legal = generateLegalMoves(current.state, state.selectedSq);
+          const chosen = legal.find((m) => m.to === sqIdx);
+          if (chosen) {
+            const promoMove = chosen.promotion ? { ...chosen, promotion: 'Q' } : chosen;
+            const { next, san } = executeMoveOnState(current.state, promoMove);
+            const trimmed = state.playHistory.slice(0, state.playCursor + 1);
+            state.playHistory = [...trimmed, { state: next, san, move: promoMove }];
+            state.playCursor = state.playHistory.length - 1;
+            state.selectedSq = null;
+            render();
+            return;
+          }
+        }
+
+        const piece = current.state.board[sqIdx];
+        state.selectedSq = piece && piece[0] === current.state.turn ? sqIdx : null;
+        render();
+        return;
+      }
+
+      if (state.view === 'ai') {
+        const current = state.aiHistory[state.aiHistory.length - 1];
+        if (getGameStatus(current.state).over || state.aiThinking || current.state.turn !== 'w') return;
+
+        if (state.selectedSq !== null) {
+          const legal = generateLegalMoves(current.state, state.selectedSq);
+          const chosen = legal.find((m) => m.to === sqIdx);
+          if (chosen) {
+            const promoMove = chosen.promotion ? { ...chosen, promotion: 'Q' } : chosen;
+            const { next, san } = executeMoveOnState(current.state, promoMove);
+            state.aiHistory = [...state.aiHistory, { state: next, san, move: promoMove }];
+            state.selectedSq = null;
+            render();
+
+            if (!getGameStatus(next).over && next.turn === 'b') {
+              state.aiThinking = true;
+              render();
+              setTimeout(() => {
+                const latest = state.aiHistory[state.aiHistory.length - 1].state;
+                const aiMove = chooseLocalSparringMove(latest, state.aiTier);
+                if (aiMove) {
+                  const aiRes = executeMoveOnState(latest, aiMove);
+                  state.aiHistory = [...state.aiHistory, { state: aiRes.next, san: aiRes.san, move: aiMove }];
+                }
+                state.aiThinking = false;
+                render();
+              }, 240);
+            }
+            return;
+          }
+        }
+
+        const piece = current.state.board[sqIdx];
+        state.selectedSq = piece && piece[0] === 'w' ? sqIdx : null;
+        render();
+        return;
+      }
+
+      if (state.view === 'learn') {
+        const isLessons = state.learnTab === 'lessons';
+        const item = isLessons ? LESSONS[state.lessonIdx] : PUZZLES[state.puzzleIdx];
+        const boardState = parseFEN(item.fen);
+
+        if (state.selectedSq !== null) {
+          const legal = generateLegalMoves(boardState, state.selectedSq);
+          const chosen = legal.find((m) => m.to === sqIdx);
+          if (chosen) {
+            const fromSq = idxToSq(chosen.from);
+            const toSq = idxToSq(chosen.to);
+            state.selectedSq = null;
+
+            if (fromSq === item.from && toSq === item.to) {
+              zayronAudio.success();
+              state.learnFeedback = isLessons ? `Correct — ${item.note}` : 'Solved — valid solution.';
+              if (isLessons && !state.completedLessons.includes(item.id)) {
+                state.completedLessons.push(item.id);
+              }
+              if (!isLessons && !state.solvedPuzzles.includes(item.id)) {
+                state.solvedPuzzles.push(item.id);
+              }
+            } else {
+              zayronAudio.error();
+              state.learnFeedback = 'Try another move for this position.';
+            }
+            render();
+            return;
+          }
+        }
+
+        const piece = boardState.board[sqIdx];
+        state.selectedSq = piece && piece[0] === 'w' ? sqIdx : null;
+        render();
+      }
+    }
+
+    function bindEvents() {
+      document.querySelectorAll('[data-nav]').forEach((btn) => {
+        btn.addEventListener('click', () => setView(btn.getAttribute('data-nav')));
+      });
+
+      document.querySelectorAll('[data-sq]').forEach((sqBtn) => {
+        sqBtn.addEventListener('click', () => {
+          const sqIdx = parseInt(sqBtn.getAttribute('data-sq'), 10);
+          if (!Number.isNaN(sqIdx)) handleBoardSquareClick(sqIdx);
+        });
+      });
+
+      const resetBtn = document.getElementById('btn-play-reset');
+      if (resetBtn) {
+        resetBtn.addEventListener('click', () => {
+          state.playHistory = [{ state: parseFEN(START_FEN), san: null, move: null }];
+          state.playCursor = 0;
+          state.selectedSq = null;
+          render();
+        });
+      }
+
+      const flipBtn = document.getElementById('btn-play-flip');
+      if (flipBtn) {
+        flipBtn.addEventListener('click', () => {
+          state.playOrientation = state.playOrientation === 'w' ? 'b' : 'w';
+          render();
+        });
+      }
+
+      const undoBtn = document.getElementById('btn-play-undo');
+      if (undoBtn) {
+        undoBtn.addEventListener('click', () => {
+          if (state.playCursor > 0) {
+            state.playCursor -= 1;
+            state.selectedSq = null;
+            render();
+          }
+        });
+      }
+
+      const themeSel = document.getElementById('sel-board-theme');
+      if (themeSel) {
+        themeSel.addEventListener('change', (e) => {
+          state.boardTheme = e.target.value;
+          render();
+        });
+      }
+
+      const soundBtn = document.getElementById('btn-toggle-sound');
+      if (soundBtn) {
+        soundBtn.addEventListener('click', () => {
+          state.soundEnabled = !state.soundEnabled;
+          zayronAudio.enabled = state.soundEnabled;
+          if (state.soundEnabled) zayronAudio.unlock();
+          render();
+        });
+      }
+
+      const aiResetBtn = document.getElementById('btn-ai-reset');
+      if (aiResetBtn) {
+        aiResetBtn.addEventListener('click', () => {
+          state.aiHistory = [{ state: parseFEN(START_FEN), san: null, move: null }];
+          state.selectedSq = null;
+          state.aiThinking = false;
+          render();
+        });
+      }
+
+      document.querySelectorAll('[data-ai-tier]').forEach((tierBtn) => {
+        tierBtn.addEventListener('click', () => {
+          const idx = parseInt(tierBtn.getAttribute('data-ai-tier'), 10);
+          if (!Number.isNaN(idx)) {
+            state.aiTier = idx;
+            render();
+          }
+        });
+      });
+
+      const anPrev = document.getElementById('btn-an-prev');
+      if (anPrev) {
+        anPrev.addEventListener('click', () => {
+          state.analysisStep = Math.max(0, state.analysisStep - 1);
+          render();
+        });
+      }
+
+      const anNext = document.getElementById('btn-an-next');
+      if (anNext) {
+        anNext.addEventListener('click', () => {
+          state.analysisStep = Math.min(SAMPLE_GAME_MOVES.length, state.analysisStep + 1);
+          render();
+        });
+      }
+
+      document.querySelectorAll('[data-an-step]').forEach((stepBtn) => {
+        stepBtn.addEventListener('click', () => {
+          const s = parseInt(stepBtn.getAttribute('data-an-step'), 10);
+          if (!Number.isNaN(s)) {
+            state.analysisStep = s;
+            render();
+          }
+        });
+      });
+
+      document.querySelectorAll('[data-learn-tab]').forEach((tabBtn) => {
+        tabBtn.addEventListener('click', () => {
+          state.learnTab = tabBtn.getAttribute('data-learn-tab');
+          state.selectedSq = null;
+          state.learnFeedback = '';
+          render();
+        });
+      });
+
+      document.querySelectorAll('[data-learn-select]').forEach((selBtn) => {
+        selBtn.addEventListener('click', () => {
+          const idx = parseInt(selBtn.getAttribute('data-learn-select'), 10);
+          if (!Number.isNaN(idx)) {
+            if (state.learnTab === 'lessons') state.lessonIdx = idx;
+            else state.puzzleIdx = idx;
+            state.selectedSq = null;
+            state.learnFeedback = '';
+            state.puzzleHint = false;
+            render();
+          }
+        });
+      });
+
+      const hintBtn = document.getElementById('btn-puzzle-hint');
+      if (hintBtn) {
+        hintBtn.addEventListener('click', () => {
+          state.puzzleHint = !state.puzzleHint;
+          render();
+        });
+      }
+    }
+
+    render();
+  </script>
+</body>
+</html>
